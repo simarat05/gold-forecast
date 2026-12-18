@@ -62,3 +62,36 @@ def make_dataset(panel: pd.DataFrame, start: str | None = None) -> pd.DataFrame:
 
     df = make_features(panel).join(make_targets(panel))
     return df.loc[pd.Timestamp(start or STUDY_START):]
+
+
+# -------------------------------------------------------------- weekly
+
+WEEKLY_MOMENTUM = ["gold_ret1w", "gold_ret4w", "gold_ret13w", "gold_ret26w", "gold_ret52w"]
+WEEKLY_FEATURE_SETS = {
+    "macro": MACRO_FEATURES,
+    "macro_mom": MACRO_FEATURES + WEEKLY_MOMENTUM,
+}
+
+
+def make_weekly_features(panel: pd.DataFrame) -> pd.DataFrame:
+    """Weekly analogue of make_features: 1-week changes for market series,
+    latest released CPI and GPR changes, gold momentum over 1-52 weeks."""
+    lp = np.log(panel[["gold", "dxy", "vix", "spx"]])
+    f = pd.DataFrame(index=panel.index)
+    f["dxy_ret1"] = lp["dxy"].diff(1)
+    f["us10y_chg1"] = panel["us10y"].diff(1)
+    f["vix_chg1"] = lp["vix"].diff(1)
+    f["spx_ret1"] = lp["spx"].diff(1)
+    f["infl_yoy"] = panel["infl_yoy"]
+    f["gpr_chg1"] = panel["gpr_chg1"]
+    for k in (1, 4, 13, 26, 52):
+        f[f"gold_ret{k}w"] = lp["gold"].diff(k)
+    return f[MACRO_FEATURES + WEEKLY_MOMENTUM]
+
+
+def make_weekly_dataset(panel: pd.DataFrame, start: str | None = None) -> pd.DataFrame:
+    """Weekly features joined with next-week return and direction."""
+    from src.config import STUDY_START
+
+    df = make_weekly_features(panel).join(make_targets(panel))
+    return df.loc[pd.Timestamp(start or STUDY_START):]
