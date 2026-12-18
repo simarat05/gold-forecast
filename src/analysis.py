@@ -132,3 +132,69 @@ def shap_walk_forward(make_model, data: pd.DataFrame, splits) -> pd.DataFrame:
         vals = np.asarray(vals[1] if isinstance(vals, list) else vals).reshape(1, -1)
         out.append(pd.DataFrame(vals, index=test.index, columns=model.features))
     return pd.concat(out)
+
+
+# ---------------------------------------------------------------- runner
+
+SHAP_MODELS = [("lgbm_clf", "direction"), ("lgbm_reg", "return")]
+
+
+def plot_shap_bar(shap_by_model: dict[str, pd.DataFrame], path):
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, len(shap_by_model), figsize=(5 * len(shap_by_model), 4))
+    axes = np.atleast_1d(axes)
+    for ax, (name, sv) in zip(axes, shap_by_model.items()):
+        imp = sv.abs().mean().sort_values()
+        ax.barh(imp.index, imp.values, color="#3b6ea5")
+        ax.set_title(name, fontsize=10)
+        ax.set_xlabel("mean |SHAP|")
+    fig.tight_layout(); fig.savefig(path, dpi=120)
+    return fig
+
+
+def run_analysis(dataset: pd.DataFrame, n_jobs: int = 2) -> None:
+    """Write calibration, regime and SHAP outputs for development forecasts."""
+    from joblib import Parallel, delayed
+
+    from src import config, data
+    from src import models as m
+    from src.features import FEATURE_SETS
+    from src.validate import dev_splits
+
+    rep, fig_dir = config.REPORTS, config.REPORTS / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    preds = {p.stem[len("dev_"):]: pd.read_csv(p, index_col=0, parse_dates=True)
+             for p in sorted((rep / "predictions").glob("dev_*.csv"))}
+
+    # Calibration: every model with a probability forecast.
+    tables = []
+    for name, p in preds.items():
+        if p["p_up"].notna().all():
+            t = calibration_table(p)
+            t.insert(0, "model", name)
+            tables.append(t)
+    pd.concat(tables).to_csv(rep / "calibration_dev.csv", index=False)
+    show = ["majority_none", "logit_macro_mom", "lgbm_clf_macro_mom",
+            "lgbm_clf_cal_macro_mom", "xgb_clf_cal_macro_mom"]
+    plot_calibration({k: preds[k] for k in show if k in preds},
+                     fig_dir / "03_calibration.png")
+
+    # Errors by regime.
+    labels = regimes(data.build_panel())
+    bench = preds["hist_mean_none"]["ret_hat"]
+    regime_errors(preds, labels, bench).to_csv(rep / "regime_errors_dev.csv", index=False)
+
+    # SHAP for the boosting models, explained forecast by forecast.
+    labelled = dataset[dataset["y_ret"].notna()]
+    splits = dev_splits(len(labelled), min_train=config.MIN_TRAIN_MONTHS,
+                        final_test=config.FINAL_TEST_MONTHS, gap=config.GAP_MONTHS)
+    feats = FEATURE_SETS["macro_mom"]
+    factories = [lambda k=kind: m.lgbm(k, feats) for _, kind in SHAP_MODELS]
+    results = Parallel(n_jobs=n_jobs)(
+        delayed(shap_walk_forward)(f, labelled, splits) for f in factories)
+    shap_by_model = {}
+    for (name, _), sv in zip(SHAP_MODELS, results):
+        sv.to_csv(rep / f"shap_dev_{name}_macro_mom.csv", index_label="month_end")
+        shap_by_model[f"{name} (macro + momentum)"] = sv
+    plot_shap_bar(shap_by_model, fig_dir / "03_shap_bar.png")

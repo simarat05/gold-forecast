@@ -40,3 +40,19 @@ def test_regimes_and_errors():
     vix = err[err["split"] == "vix"]
     assert vix["n"].sum() == 30
     assert np.allclose(err["rmse_ratio_vs_mean"].dropna(), 1.0)
+
+
+def test_shap_walk_forward_explains_each_forecast():
+    from src.analysis import shap_walk_forward
+    from src.models import lgbm
+    from src.validate import dev_splits
+
+    rng = np.random.default_rng(0)
+    idx = pd.date_range("2000-01-31", periods=90, freq="ME")
+    df = pd.DataFrame({"a": rng.normal(size=90), "b": rng.normal(size=90)}, index=idx)
+    df["y_ret"] = 0.05 * df["a"] + rng.normal(0, 0.01, 90)
+    df["y_up"] = (df["y_ret"] > 0).astype(float)
+    splits = dev_splits(len(df), min_train=60, final_test=24, gap=1)
+    sv = shap_walk_forward(lambda: lgbm("return", ["a", "b"]), df, splits)
+    assert sv.shape == (len(splits), 2)
+    assert sv["a"].abs().mean() > sv["b"].abs().mean()
