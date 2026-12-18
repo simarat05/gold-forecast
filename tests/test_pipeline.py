@@ -50,3 +50,25 @@ def test_weekly_development_run_and_ablation(tmp_path, monkeypatch):
     ab = ablation(table)
     assert set(ab["model"]) >= {"ols", "logit", "ridge"}
     assert np.allclose(ab["change"], ab["macro_mom"] - ab["macro"])
+
+
+def test_final_test_runs_once_on_the_last_rows(tmp_path, monkeypatch):
+    import pytest
+
+    from src.evaluate import run_final
+    from src.models import HistoricalMean, MajorityDirection
+
+    monkeypatch.setattr(config, "REPORTS", tmp_path)
+    monkeypatch.setattr(config, "MIN_TRAIN_MONTHS", 40)
+    monkeypatch.setattr("src.evaluate.model_specs", lambda freq="monthly": [
+        ("majority", "direction", "none", MajorityDirection),
+        ("hist_mean", "both", "none", HistoricalMean)])
+    dataset = make_dataset(assemble_panel(_raw(), as_of=pd.Timestamp("2005-06-15")))
+    run_final(dataset, data_version="test")
+    preds = pd.read_csv(tmp_path / "predictions" / "final_majority_none.csv",
+                        index_col=0, parse_dates=True)
+    labelled = dataset[dataset["y_ret"].notna()]
+    assert list(preds.index) == list(labelled.index[-config.FINAL_TEST_MONTHS:])
+    assert (tmp_path / "FINAL_TEST_DONE.json").exists()
+    with pytest.raises(RuntimeError):
+        run_final(dataset, data_version="test")

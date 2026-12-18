@@ -204,8 +204,13 @@ def _settings(freq: str) -> dict:
 
 
 def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
-                    n_jobs: int = 1, freq: str = "monthly") -> pd.DataFrame:
-    """Score every model on the development walk-forward and log the run."""
+                    n_jobs: int = 1, freq: str = "monthly",
+                    stage: str = "development") -> pd.DataFrame:
+    """Score every model on a walk-forward and log the run.
+
+    stage "development" forecasts every month before the final test;
+    stage "final" forecasts only the final-test months (run once).
+    """
     import json
     from datetime import datetime, timezone
 
@@ -213,14 +218,17 @@ def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
 
     from src import config
     from src.models import HistoricalMean, run_walk_forward
-    from src.validate import dev_splits
+    from src.validate import dev_splits, final_splits
 
     np.random.seed(config.SEED)
     commit = _git_commit()  # recorded at the start, before any later commit
     st = _settings(freq)
     labelled = dataset[dataset["y_ret"].notna()]
-    splits = dev_splits(len(labelled), min_train=st["min_train"],
-                        final_test=st["final_test"], gap=st["gap"])
+    if stage == "final":
+        splits = final_splits(len(labelled), final_test=st["final_test"], gap=st["gap"])
+    else:
+        splits = dev_splits(len(labelled), min_train=st["min_train"],
+                            final_test=st["final_test"], gap=st["gap"])
     if not splits:
         raise ValueError("Not enough labelled rows for any development forecast")
     # Benchmark on the same refit schedule as the models, so that the
@@ -234,7 +242,10 @@ def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
         delayed(run_walk_forward)(factory, labelled, splits, refit_every=st["refit_every"])
         for *_, factory in specs)
 
-    prefix = "dev" if freq == "monthly" else "weekly_dev"
+    prefix = ("final" if stage == "final" else "dev") if freq == "monthly" else "weekly_dev"
+    stage_name = {"final": "final_test", "development": "development"}[stage]
+    if freq == "weekly":
+        stage_name += "_weekly"
     pred_dir = config.REPORTS / "predictions"
     pred_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -245,7 +256,7 @@ def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
         rows.append(row)
         log.append({
             "timestamp": stamp,
-            "stage": "development" if freq == "monthly" else "development_weekly",
+            "stage": stage_name,
             "model": label, "target": target, "features": fset, "seed": config.SEED,
             "data_version": data_version, "git_commit": commit,
             "first_forecast": preds.index[0].date().isoformat(),
@@ -324,6 +335,36 @@ def ablation_markdown(ab: pd.DataFrame) -> str:
     return "\n".join(lines) + "\n"
 
 
+FINAL_LOCK = "FINAL_TEST_DONE.json"
+
+
+def run_final(dataset: pd.DataFrame, data_version: str, n_jobs: int = 1) -> pd.DataFrame:
+    """The one-time final test (see reports/final_test_plan.md).
+
+    Refuses to run if the lock file exists. Writes the lock before
+    returning, with the commit and data version used.
+    """
+    import json
+    from datetime import datetime, timezone
+
+    from src import config
+
+    lock = config.REPORTS / FINAL_LOCK
+    if lock.exists():
+        raise RuntimeError(f"Final test already run ({lock}). It is run only once.")
+    commit = _git_commit()
+    table = run_development(dataset, data_version, n_jobs=n_jobs, stage="final")
+    table.to_csv(config.REPORTS / "results_final.csv", index=False)
+    (config.REPORTS / "results_final.md").write_text(to_markdown(table))
+    lock.write_text(json.dumps({
+        "run_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "git_commit": commit, "data_version": data_version,
+        "first_forecast": str(dataset[dataset["y_ret"].notna()].index[-config.FINAL_TEST_MONTHS].date()),
+        "last_forecast": str(dataset[dataset["y_ret"].notna()].index[-1].date()),
+    }, indent=2))
+    return table
+
+
 def main(argv=None):
     import argparse
 
@@ -336,6 +377,8 @@ def main(argv=None):
     ap.add_argument("--weekly", action="store_true", help="also run the weekly check")
     ap.add_argument("--analysis", action="store_true",
                     help="also write calibration, SHAP and regime outputs")
+    ap.add_argument("--final", action="store_true",
+                    help="run the one-time final test only (see final_test_plan.md)")
     args = ap.parse_args(argv)
 
     if args.fetch:
@@ -345,6 +388,11 @@ def main(argv=None):
 
     dataset = make_dataset(data.build_panel())
     dataset.to_csv(config.DATA_PROCESSED / "dataset.csv", index_label="month_end")
+    if args.final:
+        table = run_final(dataset, version, n_jobs=args.jobs)
+        with pd.option_context("display.float_format", "{:.4f}".format):
+            print(table.to_string(index=False))
+        return
     table = run_development(dataset, version, n_jobs=args.jobs)
     table.to_csv(config.REPORTS / "results_dev.csv", index=False)
     (config.REPORTS / "results_dev.md").write_text(to_markdown(table))
