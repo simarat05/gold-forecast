@@ -166,6 +166,7 @@ def run_development(dataset: pd.DataFrame, data_version: str,
     from src.validate import dev_splits
 
     np.random.seed(config.SEED)
+    commit = _git_commit()  # recorded at the start, before any later commit
     labelled = dataset[dataset["y_ret"].notna()]
     splits = dev_splits(len(labelled), min_train=config.MIN_TRAIN_MONTHS,
                         final_test=config.FINAL_TEST_MONTHS, gap=config.GAP_MONTHS)
@@ -179,7 +180,7 @@ def run_development(dataset: pd.DataFrame, data_version: str,
 
     pred_dir = config.REPORTS / "predictions"
     pred_dir.mkdir(parents=True, exist_ok=True)
-    commit, stamp = _git_commit(), datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows, log = [], []
     for (label, target, fset, _), preds in zip(specs, all_preds):
         preds.to_csv(pred_dir / f"dev_{label}_{fset}.csv", index_label="month_end")
