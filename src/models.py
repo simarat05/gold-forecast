@@ -113,3 +113,115 @@ def run_walk_forward(make_model, data: pd.DataFrame, splits: list[Split],
         pred["n_train"] = len(train)
         out.append(pred)
     return pd.concat(out)
+
+
+# ------------------------------------------------------- tuned models
+
+THRESHOLD_GRID = np.round(np.linspace(0.30, 0.70, 41), 3)
+
+
+def choose_threshold(y_up: np.ndarray, p: np.ndarray) -> float:
+    """Threshold with the best balanced accuracy on validation forecasts.
+
+    Ties go to the threshold closest to 0.5. If validation holds only one
+    class, 0.5 is returned.
+    """
+    from sklearn.metrics import balanced_accuracy_score
+
+    if len(np.unique(y_up)) < 2:
+        return 0.5
+    scores = np.array([balanced_accuracy_score(y_up, (p > t).astype(int))
+                       for t in THRESHOLD_GRID])
+    best = np.flatnonzero(np.isclose(scores, scores.max()))
+    return float(THRESHOLD_GRID[best[np.argmin(np.abs(THRESHOLD_GRID[best] - 0.5))]])
+
+
+class PlattCalibrator:
+    """Logistic regression on the logit of raw probabilities."""
+
+    def fit(self, p, y):
+        from sklearn.linear_model import LogisticRegression
+
+        self.lr_ = LogisticRegression(C=1.0).fit(self._logit(p), y)
+        return self
+
+    def transform(self, p):
+        return self.lr_.predict_proba(self._logit(p))[:, 1]
+
+    @staticmethod
+    def _logit(p):
+        p = np.clip(np.asarray(p, dtype=float), 1e-4, 1 - 1e-4)
+        return np.log(p / (1 - p)).reshape(-1, 1)
+
+
+class Tuned:
+    """A model whose hyperparameters are chosen inside the training window.
+
+    kind: "direction" (classifier on y > 0, outputs p_up) or "return"
+    (regressor on y, outputs ret_hat). ``build(**params)`` returns an
+    unfitted sklearn-style estimator. All preprocessing must be inside the
+    estimator so it is refitted on each inner and outer training set.
+    """
+
+    def __init__(self, name, kind, build, grid, features, calibrate=False,
+                 n_blocks=3, block=12):
+        self.name, self.kind, self.build = name, kind, build
+        self.grid, self.features, self.calibrate = list(grid), list(features), calibrate
+        self.n_blocks, self.block = n_blocks, block
+
+    def _target(self, y):
+        return (y > 0).astype(int) if self.kind == "direction" else y
+
+    def _raw(self, model, X):
+        Xf = X[self.features]
+        if self.kind == "direction":
+            return model.predict_proba(Xf)[:, 1]
+        return model.predict(Xf)
+
+    def _loss(self, y, f):
+        if self.kind == "direction":
+            from sklearn.metrics import log_loss
+            return log_loss((y > 0).astype(int), np.clip(f, 1e-6, 1 - 1e-6), labels=[0, 1])
+        return float(np.mean((y - f) ** 2))
+
+    def fit(self, X, y):
+        from src.validate import block_inner_splits
+
+        y = pd.Series(np.asarray(y, dtype=float), index=X.index)
+        splits = block_inner_splits(len(X), self.n_blocks, self.block)
+        y_val = np.concatenate([y.iloc[va].to_numpy() for _, va in splits])
+        best = None
+        for params in self.grid:
+            f = np.concatenate([
+                self._raw(self.build(**params).fit(X.iloc[tr][self.features],
+                                                   self._target(y.iloc[tr])), X.iloc[va])
+                for tr, va in splits])
+            loss = self._loss(y_val, f)
+            if best is None or loss < best[0]:
+                best = (loss, params, f)
+        _, self.params_, f_val = best
+
+        if self.kind == "direction":
+            up = (y_val > 0).astype(int)
+            self.calibrator_ = None
+            if self.calibrate and len(np.unique(up)) == 2:
+                self.calibrator_ = PlattCalibrator().fit(f_val, up)
+                f_val = self.calibrator_.transform(f_val)
+            self.threshold_ = choose_threshold(up, f_val)
+
+        self.model_ = self.build(**self.params_).fit(X[self.features], self._target(y))
+        return self
+
+    def predict(self, X):
+        f = self._raw(self.model_, X)
+        out = pd.DataFrame(index=X.index)
+        if self.kind == "direction":
+            out["p_raw"] = f
+            out["p_up"] = self.calibrator_.transform(f) if self.calibrator_ else f
+            out["ret_hat"] = np.nan
+            out["threshold"] = self.threshold_
+        else:
+            out["ret_hat"] = f
+            out["p_up"] = np.nan
+        out["params"] = str(self.params_)
+        return out

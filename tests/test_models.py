@@ -52,3 +52,44 @@ def test_ols_imputer_is_fitted_inside_training_window():
     m = LaggedOLS(["x"]).fit(df.iloc[:60], df["y_ret"].iloc[:60])
     fill = m.model_.named_steps["simpleimputer"].statistics_[0]
     assert np.isclose(fill, df["x"].iloc[:60].median())
+
+
+def test_choose_threshold_prefers_half_on_ties_and_finds_shift():
+    from src.models import choose_threshold
+
+    y = np.array([0, 0, 1, 1])
+    assert choose_threshold(y, np.array([0.1, 0.2, 0.8, 0.9])) == 0.5
+    # All probabilities sit above 0.5: the best threshold separates them.
+    t = choose_threshold(y, np.array([0.55, 0.56, 0.60, 0.61]))
+    assert 0.56 <= t < 0.60
+
+
+def test_tuned_model_picks_params_and_recovers_signal():
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from src.models import Tuned
+
+    df = _data(n=150)
+    splits = dev_splits(len(df), min_train=60, final_test=12, gap=1)
+    factory = lambda: Tuned("ridge", "return",
+                            lambda alpha: make_pipeline(StandardScaler(), Ridge(alpha=alpha)),
+                            [{"alpha": a} for a in (0.1, 1e6)], ["x"])
+    preds = run_walk_forward(factory, df, splits)
+    assert (preds["params"] == "{'alpha': 0.1}").all()
+    assert np.corrcoef(preds["ret_hat"], preds["y_ret"])[0, 1] > 0.9
+
+
+def test_tuned_direction_outputs_probability_and_threshold():
+    from sklearn.linear_model import LogisticRegression
+
+    from src.models import Tuned
+
+    df = _data(n=150)
+    m = Tuned("logit", "direction", lambda C: LogisticRegression(C=C),
+              [{"C": 1.0}], ["x"], calibrate=True).fit(df.iloc[:100], df["y_ret"].iloc[:100])
+    out = m.predict(df.iloc[100:])
+    assert out["p_up"].between(0, 1).all()
+    assert out["threshold"].between(0.3, 0.7).all()
+    assert ((out["p_up"] > out["threshold"]) == (df["y_up"].iloc[100:] == 1)).mean() > 0.8
