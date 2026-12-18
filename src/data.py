@@ -73,3 +73,38 @@ def load_fred(name: str) -> pd.Series:
     s = df.set_index(pd.to_datetime(df["date"]))[name].astype(float)
     s.index.name = "date"
     return s
+
+
+# --------------------------------------------------------------- Yahoo
+
+YAHOO_SERIES = {
+    "spx": "^GSPC",
+    "dxy": "DX-Y.NYB",
+}
+
+
+def fetch_yahoo(name: str) -> None:
+    """Download daily unadjusted closes from Yahoo Finance via yfinance."""
+    import yfinance as yf
+
+    ticker = YAHOO_SERIES[name]
+    df = yf.download(
+        ticker,
+        start=DOWNLOAD_START,
+        interval="1d",
+        auto_adjust=False,
+        progress=False,
+        multi_level_index=False,
+    )
+    if df.empty:
+        raise RuntimeError(f"Yahoo returned no data for {ticker}")
+    DATA_RAW.mkdir(parents=True, exist_ok=True)
+    path = DATA_RAW / f"{name}.csv"
+    df[["Close"]].rename(columns={"Close": name}).to_csv(path, index_label="date")
+    _record(name, "Yahoo Finance", ticker, path)
+
+
+def load_yahoo(name: str) -> pd.Series:
+    path = DATA_RAW / f"{name}.csv"
+    df = pd.read_csv(path, parse_dates=["date"], index_col="date")
+    return df[name].astype(float)
