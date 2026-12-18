@@ -166,6 +166,37 @@ def run_development(dataset: pd.DataFrame, data_version: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+SUMMARY_COLUMNS = {
+    "model": "Model", "features": "Features", "dir_n": "N",
+    "dir_accuracy": "Accuracy", "dir_acc_ci_low": "Acc 95% low",
+    "dir_acc_ci_high": "Acc 95% high", "dir_balanced_accuracy": "Bal. acc",
+    "dir_roc_auc": "ROC-AUC", "dir_log_loss": "Log-loss", "dir_brier": "Brier",
+    "ret_rmse": "RMSE", "ret_mae": "MAE", "ret_oos_r2_vs_zero": "OOS R2 vs zero",
+    "ret_oos_r2_vs_mean": "OOS R2 vs mean", "ret_dm_p_vs_mean": "DM p vs mean",
+}
+
+
+def to_markdown(table: pd.DataFrame) -> str:
+    """Compact markdown version of the results table (no extra deps)."""
+    cols = [c for c in SUMMARY_COLUMNS if c in table.columns]
+    head = [SUMMARY_COLUMNS[c] for c in cols]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for _, r in table[cols].iterrows():
+        cells = []
+        for c in cols:
+            v = r[c]
+            if isinstance(v, str):
+                cells.append(v)
+            elif pd.isna(v):
+                cells.append("")
+            elif c == "dir_n":
+                cells.append(str(int(v)))
+            else:
+                cells.append(f"{v:.4f}")
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     import argparse
 
@@ -185,6 +216,7 @@ def main(argv=None):
 
     table = run_development(dataset, data.data_version())
     table.to_csv(config.REPORTS / "results_dev.csv", index=False)
+    (config.REPORTS / "results_dev.md").write_text(to_markdown(table))
     with pd.option_context("display.float_format", "{:.4f}".format):
         print(table.to_string(index=False))
 
