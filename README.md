@@ -7,6 +7,8 @@ calling "up"**.
 
 ![Dashboard](reports/figures/dashboard.png)
 
+**Live dashboard:** https://gold-forecast-hdprnkv9zwmjw67ag3de7m.streamlit.app/
+
 ## Result in brief
 
 Monthly data from August 2000 to November 2026. 242 out-of-sample
