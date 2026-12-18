@@ -39,7 +39,8 @@ the combined hash is the data version recorded with every experiment.
   events (no visible roll artifacts).
 - The October 2025 CPI was never published (US federal government
   shutdown), so FRED has no value for that month. Inflation year-on-year
-  is therefore missing at the end of November 2025 and November 2026. It
-  is left missing and filled with the training-window median by each
-  model, rather than interpolated, because interpolation would use the
-  November 2025 CPI, which was released later.
+  is computed by reference month and moved to its release date; for the
+  two affected month-ends (November 2025 and November 2026) the latest
+  released value (September's) is carried forward. It is not
+  interpolated, because interpolation would use the November 2025 CPI,
+  which was released later. Development months are not affected.
