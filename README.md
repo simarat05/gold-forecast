@@ -192,6 +192,12 @@ python -m src.live --fetch
 Each update logs the new call with the date it was made and fills in
 outcomes once they are known.
 
+**First live call.** The December 2026 call uses only data up to 30
+November 2026, but it was logged on 18 December, 18 days into the month
+it forecasts, so it was not recorded in advance. The first call logged
+before its target month starts is the one made after the end of December
+2026.
+
 ## Reproduce
 
 ```bash
