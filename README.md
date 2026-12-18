@@ -254,6 +254,15 @@ Python 3.13.
 - **Multiple comparisons.** Many models were scored. Any single good
   number in the tables should be read with that in mind; the conclusion
   rests on the pattern across models and tests.
+- **ROC-AUC below 0.5.** Most direction models, and the majority
+  baseline, score between 0.44 and 0.49 in development. The baseline's
+  probability is the training up-rate, which drifts from month to month,
+  so its ROC-AUC is not fixed at 0.5. A value below 0.5 means months with
+  a higher forecast were slightly less likely to be up. With 242
+  forecasts the standard error of an AUC near 0.5 is about 0.04, so these
+  values are within roughly 1.5 standard errors of 0.5, that is, noise.
+  They support the conclusion that no model ranks up months above down
+  months, and none should be read as a model that predicts the reverse.
 
 ## Repository layout
 
