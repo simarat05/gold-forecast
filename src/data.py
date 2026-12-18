@@ -136,3 +136,28 @@ def load_gpr() -> pd.Series:
     s.index.name = "date"
     s.name = "gpr"
     return s
+
+
+# ----------------------------------------------------------- alignment
+
+def to_month_end(daily: pd.Series, as_of: pd.Timestamp | None = None) -> pd.Series:
+    """Last valid observation in each calendar month, indexed by month-end.
+
+    The month that contains ``as_of`` (default: today) is dropped because
+    it is not complete yet.
+    """
+    as_of = pd.Timestamp(as_of or date.today()).normalize()
+    monthly = daily.dropna().resample("ME").last()
+    return monthly[monthly.index < as_of.to_period("M").to_timestamp("M")]
+
+
+def released(monthly: pd.Series, lag_months: int) -> pd.Series:
+    """Re-date a monthly series from the month it describes to the
+    month-end at which it was available.
+
+    A value describing month m (dated to any day in m) is moved to the
+    end of month m + lag_months.
+    """
+    out = monthly.copy()
+    out.index = (out.index.to_period("M") + lag_months).to_timestamp("M")
+    return out
