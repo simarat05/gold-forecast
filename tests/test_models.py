@@ -93,3 +93,24 @@ def test_tuned_direction_outputs_probability_and_threshold():
     assert out["p_up"].between(0, 1).all()
     assert out["threshold"].between(0.3, 0.7).all()
     assert ((out["p_up"] > out["threshold"]) == (df["y_up"].iloc[100:] == 1)).mean() > 0.8
+
+
+def test_refit_every_reuses_older_models_only():
+    df = _data(n=120)
+    splits = dev_splits(len(df), min_train=36, final_test=12, gap=1)
+    preds = run_walk_forward(HistoricalMean, df, splits, refit_every=4)
+    n = preds["n_train"].to_numpy()
+    # Training size steps up every 4 forecasts and never exceeds what the
+    # forecast row itself would be allowed to use.
+    assert (n[::4][1:] - n[::4][:-1] == 4).all()
+    allowed = np.array([len(s.train) for s in splits])
+    assert (n <= allowed).all()
+
+
+def test_tuned_lgbm_is_reproducible():
+    from src.models import lgbm
+
+    df = _data(n=100)
+    a = lgbm("direction", ["x"]).fit(df, df["y_ret"]).predict(df.iloc[-5:])
+    b = lgbm("direction", ["x"]).fit(df, df["y_ret"]).predict(df.iloc[-5:])
+    pd.testing.assert_frame_equal(a, b)

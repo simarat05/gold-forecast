@@ -95,22 +95,27 @@ class LaggedOLS:
 # -------------------------------------------------------------- runner
 
 def run_walk_forward(make_model, data: pd.DataFrame, splits: list[Split],
-                     target: str = "y_ret") -> pd.DataFrame:
-    """Fit a fresh model at every split and forecast the single test row.
+                     target: str = "y_ret", refit_every: int = 1) -> pd.DataFrame:
+    """Fit a fresh model and forecast the single test row of each split.
 
-    Training rows without a target are dropped. Returns one row per
-    forecast with the forecast, the realised return and direction.
+    With ``refit_every`` > 1 the model is refitted only on every k-th
+    split and reused in between; a reused model has seen strictly older
+    data, so this cannot leak. Training rows without a target are
+    dropped. Returns one row per forecast with the forecast, the realised
+    return and direction, and the training size of the model used.
     """
-    out = []
-    for s in splits:
-        train = data.iloc[s.train]
-        train = train[train[target].notna()]
+    out, model, n_train = [], None, 0
+    for k, s in enumerate(splits):
+        if model is None or k % refit_every == 0:
+            train = data.iloc[s.train]
+            train = train[train[target].notna()]
+            model = make_model().fit(train, train[target])
+            n_train = len(train)
         test = data.iloc[[s.test]]
-        model = make_model().fit(train, train[target])
         pred = model.predict(test)
         pred["y_ret"] = test["y_ret"].values
         pred["y_up"] = test["y_up"].values
-        pred["n_train"] = len(train)
+        pred["n_train"] = n_train
         out.append(pred)
     return pd.concat(out)
 
@@ -235,38 +240,40 @@ def _linear(est):
     return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), est)
 
 
-def logit(features):
+def logit(features, block=12):
     from sklearn.linear_model import LogisticRegression
 
     # alpha = 1 / C (inverse of the old C). Larger alpha = stronger penalty.
     return Tuned("logit", "direction",
                  lambda alpha: _linear(LogisticRegression(alpha=alpha, max_iter=2000)),
-                 [{"alpha": a} for a in (1000, 100, 10, 1)], features)
+                 [{"alpha": a} for a in (1000, 100, 10, 1)], features, block=block)
 
 
-def ridge(features):
+def ridge(features, block=12):
     from sklearn.linear_model import Ridge
 
     return Tuned("ridge", "return", lambda alpha: _linear(Ridge(alpha=alpha)),
-                 [{"alpha": a} for a in (1, 10, 100, 1000, 10000)], features)
+                 [{"alpha": a} for a in (1, 10, 100, 1000, 10000)], features, block=block)
 
 
-def lasso(features):
+def lasso(features, block=12):
     from sklearn.linear_model import Lasso
 
     return Tuned("lasso", "return",
                  lambda alpha: _linear(Lasso(alpha=alpha, max_iter=10000)),
-                 [{"alpha": a} for a in (1e-4, 3e-4, 1e-3, 3e-3, 1e-2)], features)
+                 [{"alpha": a} for a in (1e-4, 3e-4, 1e-3, 3e-3, 1e-2)], features,
+                 block=block)
 
 
-def elastic_net(features):
+def elastic_net(features, block=12):
     from sklearn.linear_model import ElasticNet
 
     return Tuned("enet", "return",
                  lambda alpha, l1_ratio: _linear(
                      ElasticNet(alpha=alpha, l1_ratio=l1_ratio, max_iter=10000)),
                  [{"alpha": a, "l1_ratio": r}
-                  for a in (1e-4, 1e-3, 1e-2) for r in (0.2, 0.5, 0.8)], features)
+                  for a in (1e-4, 1e-3, 1e-2) for r in (0.2, 0.5, 0.8)], features,
+                 block=block)
 
 
 BOOST_GRID = [{"max_depth": d, "n_estimators": n} for d in (1, 2) for n in (50, 200)]
@@ -295,13 +302,13 @@ def _xgb(kind, max_depth, n_estimators):
                reg_lambda=1.0, random_state=SEED, n_jobs=1, tree_method="hist")
 
 
-def lgbm(kind, features, calibrate=False):
+def lgbm(kind, features, calibrate=False, block=12):
     name = "lgbm" + ("_cal" if calibrate else "")
     return Tuned(name, kind, lambda **p: _lgbm(kind, **p), BOOST_GRID, features,
-                 calibrate=calibrate)
+                 calibrate=calibrate, block=block)
 
 
-def xgboost(kind, features, calibrate=False):
+def xgboost(kind, features, calibrate=False, block=12):
     name = "xgb" + ("_cal" if calibrate else "")
     return Tuned(name, kind, lambda **p: _xgb(kind, **p), BOOST_GRID, features,
-                 calibrate=calibrate)
+                 calibrate=calibrate, block=block)
