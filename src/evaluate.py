@@ -24,14 +24,18 @@ def wilson_interval(hits: int, n: int, level: float = 0.95) -> tuple[float, floa
 
 
 def direction_metrics(y_up: pd.Series, p_up: pd.Series,
-                      threshold: float = 0.5) -> dict:
-    """Classification metrics. AUCs are NaN when p_up is constant."""
+                      threshold=0.5) -> dict:
+    """Classification metrics. AUCs are NaN when p_up is constant.
+
+    ``threshold`` is a number or one value per forecast (each chosen on
+    validation data inside that forecast's training window).
+    """
     y = y_up.astype(int).to_numpy()
     p = np.clip(p_up.to_numpy(dtype=float), 1e-6, 1 - 1e-6)
-    call = (p > threshold).astype(int)
+    call = (p > np.asarray(threshold, dtype=float)).astype(int)
     hits = int((call == y).sum())
     lo, hi = wilson_interval(hits, len(y))
-    constant = np.allclose(p, p[0])
+    constant = np.allclose(p, p[0]) or len(np.unique(y)) < 2
     return {
         "n": len(y),
         "accuracy": hits / len(y),
@@ -95,8 +99,9 @@ def score(preds: pd.DataFrame, bench_mean: pd.Series) -> dict:
     """Direction and return metrics for one model's forecasts."""
     row = {}
     if preds["p_up"].notna().all():
+        thr = preds["threshold"] if "threshold" in preds else 0.5
         row.update({f"dir_{k}": v for k, v in
-                    direction_metrics(preds["y_up"], preds["p_up"]).items()})
+                    direction_metrics(preds["y_up"], preds["p_up"], thr).items()})
     if preds["ret_hat"].notna().all():
         row.update({f"ret_{k}": v for k, v in
                     return_metrics(preds["y_ret"], preds["ret_hat"], bench_mean).items()})
@@ -104,23 +109,57 @@ def score(preds: pd.DataFrame, bench_mean: pd.Series) -> dict:
 
 
 def model_specs():
-    """(label, feature set, factory). Baselines first."""
+    """(label, target, feature set, factory). Baselines first.
+
+    target: "both", "direction" or "return".
+    """
+    from src import models as m
     from src.features import FEATURE_SETS
-    from src.models import HistoricalMean, LaggedOLS, MajorityDirection, ZeroReturn
 
-    return [
-        ("majority", "none", MajorityDirection),
-        ("zero", "none", ZeroReturn),
-        ("hist_mean", "none", HistoricalMean),
-        ("ols", "macro", lambda: LaggedOLS(FEATURE_SETS["macro"])),
+    specs = [
+        ("majority", "direction", "none", m.MajorityDirection),
+        ("zero", "return", "none", m.ZeroReturn),
+        ("hist_mean", "both", "none", m.HistoricalMean),
     ]
+    for fs in ("macro", "macro_mom"):
+        f = FEATURE_SETS[fs]
+        specs.append(("ols", "both", fs, lambda f=f: m.LaggedOLS(f)))
+    for fs in ("macro", "macro_mom"):
+        f = FEATURE_SETS[fs]
+        specs += [
+            ("logit", "direction", fs, lambda f=f: m.logit(f)),
+            ("ridge", "return", fs, lambda f=f: m.ridge(f)),
+            ("lasso", "return", fs, lambda f=f: m.lasso(f)),
+            ("enet", "return", fs, lambda f=f: m.elastic_net(f)),
+            ("lgbm_clf", "direction", fs, lambda f=f: m.lgbm("direction", f)),
+            ("lgbm_clf_cal", "direction", fs, lambda f=f: m.lgbm("direction", f, True)),
+            ("xgb_clf", "direction", fs, lambda f=f: m.xgboost("direction", f)),
+            ("xgb_clf_cal", "direction", fs, lambda f=f: m.xgboost("direction", f, True)),
+            ("lgbm_reg", "return", fs, lambda f=f: m.lgbm("return", f)),
+            ("xgb_reg", "return", fs, lambda f=f: m.xgboost("return", f)),
+        ]
+    return specs
 
 
-def run_development(dataset: pd.DataFrame, data_version: str) -> pd.DataFrame:
+def _git_commit() -> str:
+    import subprocess
+
+    from src import config
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True,
+                              cwd=config.ROOT).stdout.strip()
+    except OSError:
+        return ""
+
+
+def run_development(dataset: pd.DataFrame, data_version: str,
+                    specs=None, n_jobs: int = 1) -> pd.DataFrame:
     """Score every model on the development walk-forward and log the run."""
     import json
-    import subprocess
     from datetime import datetime, timezone
+
+    from joblib import Parallel, delayed
 
     from src import config
     from src.models import HistoricalMean, run_walk_forward
@@ -134,40 +173,41 @@ def run_development(dataset: pd.DataFrame, data_version: str) -> pd.DataFrame:
         raise ValueError("Not enough labelled months for any development forecast")
     bench = run_walk_forward(HistoricalMean, labelled, splits)["ret_hat"]
 
+    specs = specs if specs is not None else model_specs()
+    all_preds = Parallel(n_jobs=n_jobs)(
+        delayed(run_walk_forward)(factory, labelled, splits) for *_, factory in specs)
+
     pred_dir = config.REPORTS / "predictions"
     pred_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
-                                capture_output=True, text=True,
-                                cwd=config.ROOT).stdout.strip()
-    except OSError:
-        commit = ""
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-
+    commit, stamp = _git_commit(), datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows, log = [], []
-    for label, fset, factory in model_specs():
-        preds = run_walk_forward(factory, labelled, splits)
+    for (label, target, fset, _), preds in zip(specs, all_preds):
         preds.to_csv(pred_dir / f"dev_{label}_{fset}.csv", index_label="month_end")
-        row = {"model": label, "features": fset, **score(preds, bench)}
+        row = {"model": label, "target": target, "features": fset, **score(preds, bench)}
         rows.append(row)
         log.append({
             "timestamp": stamp, "stage": "development", "model": label,
-            "features": fset, "seed": config.SEED, "data_version": data_version,
-            "git_commit": commit, "first_forecast": preds.index[0].date().isoformat(),
+            "target": target, "features": fset, "seed": config.SEED,
+            "data_version": data_version, "git_commit": commit,
+            "first_forecast": preds.index[0].date().isoformat(),
             "last_forecast": preds.index[-1].date().isoformat(),
             "min_train": config.MIN_TRAIN_MONTHS, "gap": config.GAP_MONTHS,
             "metrics": json.dumps({k: v for k, v in row.items()
-                                   if k not in ("model", "features")}, default=float),
+                                   if k not in ("model", "target", "features")},
+                                  default=float),
         })
 
     log_path = config.REPORTS / "experiments.csv"
-    pd.DataFrame(log).to_csv(log_path, mode="a", index=False,
-                             header=not log_path.exists())
+    if log_path.exists():
+        old = pd.read_csv(log_path)
+        pd.concat([old, pd.DataFrame(log)]).to_csv(log_path, index=False)
+    else:
+        pd.DataFrame(log).to_csv(log_path, index=False)
     return pd.DataFrame(rows)
 
 
 SUMMARY_COLUMNS = {
-    "model": "Model", "features": "Features", "dir_n": "N",
+    "model": "Model", "target": "Target", "features": "Features", "dir_n": "N",
     "dir_accuracy": "Accuracy", "dir_acc_ci_low": "Acc 95% low",
     "dir_acc_ci_high": "Acc 95% high", "dir_balanced_accuracy": "Bal. acc",
     "dir_roc_auc": "ROC-AUC", "dir_log_loss": "Log-loss", "dir_brier": "Brier",
@@ -205,6 +245,7 @@ def main(argv=None):
 
     ap = argparse.ArgumentParser(description="Rebuild the results table.")
     ap.add_argument("--fetch", action="store_true", help="download all raw data first")
+    ap.add_argument("--jobs", type=int, default=4, help="parallel workers")
     args = ap.parse_args(argv)
 
     if args.fetch:
@@ -214,7 +255,7 @@ def main(argv=None):
     config.DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
     dataset.to_csv(config.DATA_PROCESSED / "dataset.csv", index_label="month_end")
 
-    table = run_development(dataset, data.data_version())
+    table = run_development(dataset, data.data_version(), n_jobs=args.jobs)
     table.to_csv(config.REPORTS / "results_dev.csv", index=False)
     (config.REPORTS / "results_dev.md").write_text(to_markdown(table))
     with pd.option_context("display.float_format", "{:.4f}".format):
