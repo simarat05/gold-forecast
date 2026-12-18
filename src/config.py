@@ -10,9 +10,10 @@ REPORTS = ROOT / "reports"
 SEED = 42
 
 # Download window. One extra year before the study start so that
-# 12-month changes are defined from January 2000.
+# 12-month macro changes are defined from the study start.
 DOWNLOAD_START = "1999-01-01"
-STUDY_START = "2000-01-31"
+# First month-end with a gold price (Yahoo GC=F starts 30 Aug 2000).
+STUDY_START = "2000-08-31"
 
 # Final test: the newest 12 months with a complete target. Touched once.
 FINAL_TEST_MONTHS = 12
