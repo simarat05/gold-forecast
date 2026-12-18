@@ -108,3 +108,31 @@ def load_yahoo(name: str) -> pd.Series:
     path = DATA_RAW / f"{name}.csv"
     df = pd.read_csv(path, parse_dates=["date"], index_col="date")
     return df[name].astype(float)
+
+
+# ----------------------------------------------------------------- GPR
+
+GPR_URL = "https://www.matteoiacoviello.com/gpr_files/data_gpr_export.xls"
+
+
+def fetch_gpr() -> None:
+    """Download the Caldara-Iacoviello monthly GPR export."""
+    resp = requests.get(GPR_URL, timeout=TIMEOUT)
+    resp.raise_for_status()
+    DATA_RAW.mkdir(parents=True, exist_ok=True)
+    path = DATA_RAW / "gpr.xls"
+    path.write_bytes(resp.content)
+    _record("gpr", "Caldara and Iacoviello", "GPR (data_gpr_export.xls)", path)
+
+
+def load_gpr() -> pd.Series:
+    """Monthly GPR index, dated to the first day of the month it describes."""
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        df = pd.read_excel(DATA_RAW / "gpr.xls", engine="xlrd")
+    s = df.set_index(pd.to_datetime(df["month"]))["GPR"].astype(float).dropna()
+    s.index.name = "date"
+    s.name = "gpr"
+    return s
