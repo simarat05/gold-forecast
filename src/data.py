@@ -199,6 +199,13 @@ def assemble_panel(raw: dict[str, pd.Series],
         cols[name] = released(raw[name], RELEASE_LAG_MONTHS[name])
 
     panel = pd.DataFrame(cols)
+    # Inflation year-on-year is computed on CPI by reference month, then
+    # moved to its release date. If a month was never published (October
+    # 2025), the latest released value is carried forward.
+    import numpy as np
+
+    yoy = released(np.log(raw["cpi"]).asfreq("MS").diff(12), RELEASE_LAG_MONTHS["cpi"])
+    panel["infl_yoy"] = yoy.reindex(panel.index).ffill(limit=2)
     last_complete = min(cols[n].index[-1] for n in ("gold",) + MARKET_DAILY + YAHOO_DAILY)
     # Keep one year before the study start for 12-month changes.
     start = pd.Timestamp(STUDY_START) - pd.DateOffset(months=12)

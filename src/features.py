@@ -15,7 +15,7 @@ MACRO_FEATURES = [
     "us10y_chg1",   # change in the 10-year yield, percentage points
     "vix_chg1",     # log change in VIX
     "spx_ret1",     # S&P 500 log return
-    "infl_yoy",     # CPI log change over 12 months (latest released CPI)
+    "infl_yoy",     # CPI log change over 12 months (latest released value)
     "gpr_chg1",     # log change in GPR (latest released values)
 ]
 MOMENTUM_FEATURES = ["gold_ret1", "gold_ret3", "gold_ret6", "gold_ret12"]
@@ -36,7 +36,7 @@ def make_features(panel: pd.DataFrame) -> pd.DataFrame:
     f["us10y_chg1"] = panel["us10y"].diff(1)
     f["vix_chg1"] = lp["vix"].diff(1)
     f["spx_ret1"] = lp["spx"].diff(1)
-    f["infl_yoy"] = lp["cpi"].diff(12)
+    f["infl_yoy"] = panel["infl_yoy"]
     f["gpr_chg1"] = lp["gpr"].diff(1)
     for k in (1, 3, 6, 12):
         f[f"gold_ret{k}"] = lp["gold"].diff(k)
