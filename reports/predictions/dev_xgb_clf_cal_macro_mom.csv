@@ -1,4 +1,4 @@
-month_end,p_raw,p_up,ret_hat,threshold,params,y_ret,y_up,n_train
+date,p_raw,p_up,ret_hat,threshold,params,y_ret,y_up,n_train
 2005-09-30,0.46286786,0.561020460887343,,0.5,"{'max_depth': 1, 'n_estimators': 50}",-0.008350319093209713,0.0,60
 2005-10-31,0.6071708,0.5557131332492918,,0.5,"{'max_depth': 1, 'n_estimators': 50}",0.061496918074553264,1.0,61
 2005-11-30,0.33905005,0.5141601892849107,,0.55,"{'max_depth': 1, 'n_estimators': 50}",0.044486864761125844,1.0,62
