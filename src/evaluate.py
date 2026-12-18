@@ -223,7 +223,10 @@ def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
                         final_test=st["final_test"], gap=st["gap"])
     if not splits:
         raise ValueError("Not enough labelled rows for any development forecast")
-    bench_preds = run_walk_forward(HistoricalMean, labelled, splits)
+    # Benchmark on the same refit schedule as the models, so that the
+    # historical-mean model compared with itself scores exactly zero.
+    bench_preds = run_walk_forward(HistoricalMean, labelled, splits,
+                                   refit_every=st["refit_every"])
     bench, bench_p = bench_preds["ret_hat"], bench_preds["p_up"]
 
     specs = specs if specs is not None else model_specs(freq)

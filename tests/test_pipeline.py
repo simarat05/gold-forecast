@@ -44,6 +44,9 @@ def test_weekly_development_run_and_ablation(tmp_path, monkeypatch):
     assert len(table) == len(model_specs("weekly"))
     log = pd.read_csv(tmp_path / "experiments.csv")
     assert set(log["stage"]) == {"development_weekly"}
+    hm = table.set_index("model").loc["hist_mean"]
+    assert hm["ret_oos_r2_vs_mean"] == 0.0
+    assert np.isnan(hm["dir_dm_p_logloss_vs_majority"])
     ab = ablation(table)
     assert set(ab["model"]) >= {"ols", "logit", "ridge"}
     assert np.allclose(ab["change"], ab["macro_mom"] - ab["macro"])
