@@ -1,0 +1,30 @@
+| Model | Metric | Macro | Macro + momentum | Change |
+|---|---|---|---|---|
+| ols | dir_accuracy | 0.5501 | 0.5217 | -0.0284 |
+| ols | dir_balanced_accuracy | 0.5056 | 0.4933 | -0.0123 |
+| ols | dir_log_loss | 0.6857 | 0.6981 | +0.0124 |
+| ols | dir_brier | 0.2463 | 0.2522 | +0.0059 |
+| ols | ret_rmse | 0.0246 | 0.0250 | +0.0004 |
+| ols | ret_oos_r2_vs_mean | -0.0124 | -0.0432 | -0.0309 |
+| logit | dir_accuracy | 0.5473 | 0.5425 | -0.0047 |
+| logit | dir_balanced_accuracy | 0.5220 | 0.5187 | -0.0033 |
+| logit | dir_log_loss | 0.6832 | 0.6841 | +0.0010 |
+| logit | dir_brier | 0.2450 | 0.2455 | +0.0005 |
+| ridge | ret_rmse | 0.0245 | 0.0245 | -0.0000 |
+| ridge | ret_oos_r2_vs_mean | -0.0061 | -0.0029 | +0.0031 |
+| lasso | ret_rmse | 0.0245 | 0.0245 | -0.0001 |
+| lasso | ret_oos_r2_vs_mean | -0.0076 | -0.0028 | +0.0047 |
+| enet | ret_rmse | 0.0245 | 0.0245 | -0.0000 |
+| enet | ret_oos_r2_vs_mean | -0.0085 | -0.0053 | +0.0031 |
+| lgbm_clf_cal | dir_accuracy | 0.5227 | 0.5019 | -0.0208 |
+| lgbm_clf_cal | dir_balanced_accuracy | 0.5048 | 0.4855 | -0.0193 |
+| lgbm_clf_cal | dir_log_loss | 0.6850 | 0.6852 | +0.0003 |
+| lgbm_clf_cal | dir_brier | 0.2458 | 0.2459 | +0.0001 |
+| xgb_clf_cal | dir_accuracy | 0.5369 | 0.5028 | -0.0340 |
+| xgb_clf_cal | dir_balanced_accuracy | 0.5137 | 0.4872 | -0.0265 |
+| xgb_clf_cal | dir_log_loss | 0.6840 | 0.6862 | +0.0023 |
+| xgb_clf_cal | dir_brier | 0.2454 | 0.2464 | +0.0011 |
+| lgbm_reg | ret_rmse | 0.0245 | 0.0246 | +0.0001 |
+| lgbm_reg | ret_oos_r2_vs_mean | -0.0027 | -0.0109 | -0.0083 |
+| xgb_reg | ret_rmse | 0.0246 | 0.0246 | +0.0000 |
+| xgb_reg | ret_oos_r2_vs_mean | -0.0137 | -0.0159 | -0.0022 |
