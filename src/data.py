@@ -78,6 +78,7 @@ def load_fred(name: str) -> pd.Series:
 # --------------------------------------------------------------- Yahoo
 
 YAHOO_SERIES = {
+    "gold": "GC=F",
     "spx": "^GSPC",
     "dxy": "DX-Y.NYB",
 }
@@ -166,10 +167,12 @@ def released(monthly: pd.Series, lag_months: int) -> pd.Series:
 # ---------------------------------------------------------------- gold
 
 def load_gold() -> pd.Series:
-    """Daily gold price in USD. Source not decided yet (see SOURCES.md)."""
-    raise NotImplementedError(
-        "Gold source not chosen yet. No substitute is used on purpose."
-    )
+    """Daily gold price in USD: Yahoo continuous front-month COMEX future.
+
+    History starts in late August 2000; earlier months are missing on
+    purpose rather than filled from a different source.
+    """
+    return load_yahoo("gold")
 
 
 # --------------------------------------------------------------- panel
@@ -221,8 +224,7 @@ def fetch_all() -> None:
     for name in YAHOO_SERIES:
         fetch_yahoo(name)
     fetch_gpr()
-    fetch_gold()
 
 
 def fetch_gold() -> None:
-    raise NotImplementedError("Gold source not chosen yet.")
+    fetch_yahoo("gold")
