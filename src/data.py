@@ -228,3 +228,64 @@ def fetch_all() -> None:
 
 def fetch_gold() -> None:
     fetch_yahoo("gold")
+
+
+# -------------------------------------------------------------- weekly
+
+def to_week_end(daily: pd.Series, as_of: pd.Timestamp | None = None) -> pd.Series:
+    """Last valid observation in each week ending Friday, indexed by Friday.
+
+    The week that contains ``as_of`` (default: today) is dropped, because
+    its last value may be an intraday quote.
+    """
+    as_of = pd.Timestamp(as_of or date.today()).normalize()
+    weekly = daily.dropna().resample("W-FRI").last()
+    # Friday of the week containing as_of (as_of itself if it is a Friday).
+    this_week_end = as_of if as_of.weekday() == 4 else as_of + pd.offsets.Week(weekday=4)
+    return weekly[weekly.index < this_week_end]
+
+
+def released_asof(monthly: pd.Series, lag_months: int, dates: pd.DatetimeIndex) -> pd.Series:
+    """Latest released monthly value known at each date in ``dates``.
+
+    A value for month m counts as released at the end of month m + lag.
+    """
+    avail = released(monthly.dropna(), lag_months)
+    return avail.reindex(avail.index.union(dates)).ffill().reindex(dates)
+
+
+def assemble_weekly_panel(raw: dict[str, pd.Series],
+                          as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Weekly (Friday) table of what was known at each week-end.
+
+    Monthly CPI and GPR are carried as their latest released value, and
+    their 12-month and 1-month changes are computed on the monthly series
+    before being carried forward, so a weekly row never sees an
+    unreleased month.
+    """
+    import numpy as np
+
+    from src.config import RELEASE_LAG_MONTHS, STUDY_START
+
+    cols = {name: to_week_end(raw[name], as_of)
+            for name in ("gold",) + MARKET_DAILY + YAHOO_DAILY}
+    idx = cols["gold"].index
+    for name in MARKET_DAILY + YAHOO_DAILY:
+        idx = idx.intersection(cols[name].index)
+    panel = pd.DataFrame({k: v.reindex(idx) for k, v in cols.items()})
+    lcpi, lgpr = np.log(raw["cpi"]), np.log(raw["gpr"])
+    panel["infl_yoy"] = released_asof(lcpi.diff(12), RELEASE_LAG_MONTHS["cpi"], idx)
+    panel["gpr_chg1"] = released_asof(lgpr.diff(1), RELEASE_LAG_MONTHS["gpr"], idx)
+    start = pd.Timestamp(STUDY_START) - pd.DateOffset(months=12)
+    panel = panel.loc[panel.index >= start]
+    panel.index.name = "week_end"
+    return panel
+
+
+def build_weekly_panel(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+    raw = {"gold": load_gold(), "cpi": load_fred("cpi"), "gpr": load_gpr()}
+    for name in MARKET_DAILY:
+        raw[name] = load_fred(name)
+    for name in YAHOO_DAILY:
+        raw[name] = load_yahoo(name)
+    return assemble_weekly_panel(raw, as_of)
