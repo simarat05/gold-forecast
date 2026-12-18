@@ -178,28 +178,37 @@ MARKET_DAILY = ("us10y", "vix")
 YAHOO_DAILY = ("spx", "dxy")
 
 
-def build_panel(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+def assemble_panel(raw: dict[str, pd.Series],
+                   as_of: pd.Timestamp | None = None) -> pd.DataFrame:
     """Monthly table of what was known at each month-end.
 
+    ``raw`` maps names to raw series: daily for gold, us10y, vix, spx and
+    dxy; monthly (dated to the month described) for cpi and gpr.
     Row t holds month-end t values for daily series, and the latest
     released value for CPI and GPR (one month behind, see config).
     """
     from src.config import RELEASE_LAG_MONTHS, STUDY_START
 
     cols = {}
-    cols["gold"] = to_month_end(load_gold(), as_of)
-    for name in MARKET_DAILY:
-        cols[name] = to_month_end(load_fred(name), as_of)
-    for name in YAHOO_DAILY:
-        cols[name] = to_month_end(load_yahoo(name), as_of)
-    cols["cpi"] = released(load_fred("cpi"), RELEASE_LAG_MONTHS["cpi"])
-    cols["gpr"] = released(load_gpr(), RELEASE_LAG_MONTHS["gpr"])
+    for name in ("gold",) + MARKET_DAILY + YAHOO_DAILY:
+        cols[name] = to_month_end(raw[name], as_of)
+    for name in ("cpi", "gpr"):
+        cols[name] = released(raw[name], RELEASE_LAG_MONTHS[name])
 
     panel = pd.DataFrame(cols)
-    last_complete = min(to_month_end(load_fred("vix"), as_of).index[-1],
-                        cols["gold"].index[-1])
+    last_complete = min(cols[n].index[-1] for n in ("gold",) + MARKET_DAILY + YAHOO_DAILY)
     # Keep one year before the study start for 12-month changes.
     start = pd.Timestamp(STUDY_START) - pd.DateOffset(months=12)
     panel = panel.loc[(panel.index >= start) & (panel.index <= last_complete)]
     panel.index.name = "month_end"
     return panel
+
+
+def build_panel(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Load every downloaded raw file and assemble the monthly panel."""
+    raw = {"gold": load_gold(), "cpi": load_fred("cpi"), "gpr": load_gpr()}
+    for name in MARKET_DAILY:
+        raw[name] = load_fred(name)
+    for name in YAHOO_DAILY:
+        raw[name] = load_yahoo(name)
+    return assemble_panel(raw, as_of)
