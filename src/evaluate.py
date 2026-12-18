@@ -87,3 +87,107 @@ def return_metrics(y: pd.Series, ret_hat: pd.Series,
         "dm_vs_zero": dm0, "dm_p_vs_zero": p0,
         "dm_vs_mean": dmm, "dm_p_vs_mean": pm,
     }
+
+
+# ------------------------------------------------------- results table
+
+def score(preds: pd.DataFrame, bench_mean: pd.Series) -> dict:
+    """Direction and return metrics for one model's forecasts."""
+    row = {}
+    if preds["p_up"].notna().all():
+        row.update({f"dir_{k}": v for k, v in
+                    direction_metrics(preds["y_up"], preds["p_up"]).items()})
+    if preds["ret_hat"].notna().all():
+        row.update({f"ret_{k}": v for k, v in
+                    return_metrics(preds["y_ret"], preds["ret_hat"], bench_mean).items()})
+    return row
+
+
+def model_specs():
+    """(label, feature set, factory). Baselines first."""
+    from src.features import FEATURE_SETS
+    from src.models import HistoricalMean, LaggedOLS, MajorityDirection, ZeroReturn
+
+    return [
+        ("majority", "none", MajorityDirection),
+        ("zero", "none", ZeroReturn),
+        ("hist_mean", "none", HistoricalMean),
+        ("ols", "macro", lambda: LaggedOLS(FEATURE_SETS["macro"])),
+    ]
+
+
+def run_development(dataset: pd.DataFrame, data_version: str) -> pd.DataFrame:
+    """Score every model on the development walk-forward and log the run."""
+    import json
+    import subprocess
+    from datetime import datetime, timezone
+
+    from src import config
+    from src.models import HistoricalMean, run_walk_forward
+    from src.validate import dev_splits
+
+    np.random.seed(config.SEED)
+    labelled = dataset[dataset["y_ret"].notna()]
+    splits = dev_splits(len(labelled), min_train=config.MIN_TRAIN_MONTHS,
+                        final_test=config.FINAL_TEST_MONTHS, gap=config.GAP_MONTHS)
+    if not splits:
+        raise ValueError("Not enough labelled months for any development forecast")
+    bench = run_walk_forward(HistoricalMean, labelled, splits)["ret_hat"]
+
+    pred_dir = config.REPORTS / "predictions"
+    pred_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                                capture_output=True, text=True,
+                                cwd=config.ROOT).stdout.strip()
+    except OSError:
+        commit = ""
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    rows, log = [], []
+    for label, fset, factory in model_specs():
+        preds = run_walk_forward(factory, labelled, splits)
+        preds.to_csv(pred_dir / f"dev_{label}_{fset}.csv", index_label="month_end")
+        row = {"model": label, "features": fset, **score(preds, bench)}
+        rows.append(row)
+        log.append({
+            "timestamp": stamp, "stage": "development", "model": label,
+            "features": fset, "seed": config.SEED, "data_version": data_version,
+            "git_commit": commit, "first_forecast": preds.index[0].date().isoformat(),
+            "last_forecast": preds.index[-1].date().isoformat(),
+            "min_train": config.MIN_TRAIN_MONTHS, "gap": config.GAP_MONTHS,
+            "metrics": json.dumps({k: v for k, v in row.items()
+                                   if k not in ("model", "features")}, default=float),
+        })
+
+    log_path = config.REPORTS / "experiments.csv"
+    pd.DataFrame(log).to_csv(log_path, mode="a", index=False,
+                             header=not log_path.exists())
+    return pd.DataFrame(rows)
+
+
+def main(argv=None):
+    import argparse
+
+    from src import config, data
+    from src.features import make_dataset
+
+    ap = argparse.ArgumentParser(description="Rebuild the results table.")
+    ap.add_argument("--fetch", action="store_true", help="download all raw data first")
+    args = ap.parse_args(argv)
+
+    if args.fetch:
+        data.fetch_all()
+    panel = data.build_panel()
+    dataset = make_dataset(panel)
+    config.DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
+    dataset.to_csv(config.DATA_PROCESSED / "dataset.csv", index_label="month_end")
+
+    table = run_development(dataset, data.data_version())
+    table.to_csv(config.REPORTS / "results_dev.csv", index=False)
+    with pd.option_context("display.float_format", "{:.4f}".format):
+        print(table.to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()

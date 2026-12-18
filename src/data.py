@@ -212,3 +212,17 @@ def build_panel(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
     for name in YAHOO_DAILY:
         raw[name] = load_yahoo(name)
     return assemble_panel(raw, as_of)
+
+
+def fetch_all() -> None:
+    """Download every raw series."""
+    for name in FRED_SERIES:
+        fetch_fred(name)
+    for name in YAHOO_SERIES:
+        fetch_yahoo(name)
+    fetch_gpr()
+    fetch_gold()
+
+
+def fetch_gold() -> None:
+    raise NotImplementedError("Gold source not chosen yet.")
