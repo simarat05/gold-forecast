@@ -46,3 +46,16 @@ def test_inner_splits_stay_inside_training_window():
         assert s.test < n_train
         assert s.train.max() == s.test - 2
     assert np.all([s.test >= n_train - 24 for s in inner_splits(n_train, 24, 1)])
+
+
+def test_block_inner_splits_are_ordered_and_inside_window():
+    from src.validate import block_inner_splits
+
+    n_train = 80
+    splits = block_inner_splits(n_train, n_blocks=3, block=12, gap=1)
+    assert len(splits) == 3
+    vals = np.concatenate([v for _, v in splits])
+    assert vals.tolist() == list(range(n_train - 36, n_train))
+    for tr, va in splits:
+        assert tr.max() == va.min() - 2
+        assert va.max() < n_train

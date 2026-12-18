@@ -60,3 +60,23 @@ def inner_splits(n_train: int, n_val: int, gap: int = GAP_MONTHS) -> list[Split]
     window is used.
     """
     return walk_forward(n_train, n_train - n_val, n_train - 1, gap)
+
+
+def block_inner_splits(n_train: int, n_blocks: int = 3, block: int = 12,
+                       gap: int = GAP_MONTHS) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Time-ordered validation blocks inside one training window, for tuning.
+
+    The last ``n_blocks * block`` training rows are split into consecutive
+    blocks. Each block is forecast by a model trained on all rows before
+    it, minus the embargo. Returns (train_idx, val_idx) pairs. Only rows
+    inside the training window are used.
+    """
+    out = []
+    first_val = n_train - n_blocks * block
+    for k in range(n_blocks):
+        start = first_val + k * block
+        train_end = start - 1 - gap
+        if train_end < 0:
+            raise ValueError("training window too short for the inner blocks")
+        out.append((np.arange(0, train_end + 1), np.arange(start, start + block)))
+    return out
