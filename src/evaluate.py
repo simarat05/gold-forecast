@@ -59,7 +59,15 @@ def diebold_mariano(e_model: np.ndarray, e_bench: np.ndarray, h: int = 1) -> tup
     expected squared error than the benchmark. Negative statistic favours
     the model.
     """
-    d = np.asarray(e_model) ** 2 - np.asarray(e_bench) ** 2
+    return dm_test(np.asarray(e_model) ** 2, np.asarray(e_bench) ** 2, h)
+
+
+def dm_test(loss_model: np.ndarray, loss_bench: np.ndarray, h: int = 1) -> tuple[float, float]:
+    """DM test on any per-forecast loss (squared error, log-loss, 0/1 miss).
+
+    One-sided p-value for H1: the model's expected loss is lower.
+    """
+    d = np.asarray(loss_model, dtype=float) - np.asarray(loss_bench, dtype=float)
     n = len(d)
     d_bar = d.mean()
     gamma = [np.sum((d[k:] - d_bar) * (d[:n - k] - d_bar)) / n for k in range(h)]
@@ -95,13 +103,33 @@ def return_metrics(y: pd.Series, ret_hat: pd.Series,
 
 # ------------------------------------------------------- results table
 
-def score(preds: pd.DataFrame, bench_mean: pd.Series) -> dict:
-    """Direction and return metrics for one model's forecasts."""
+def _logloss_each(y, p):
+    p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
+    y = np.asarray(y, dtype=float)
+    return -(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+
+def score(preds: pd.DataFrame, bench_mean: pd.Series,
+          bench_p: pd.Series | None = None) -> dict:
+    """Direction and return metrics for one model's forecasts.
+
+    ``bench_p`` is the majority baseline's probability for the same
+    forecasts; direction models are DM-tested against it on log-loss and
+    on misses (0/1 loss, majority calls up when its probability > 0.5).
+    """
     row = {}
     if preds["p_up"].notna().all():
         thr = preds["threshold"] if "threshold" in preds else 0.5
         row.update({f"dir_{k}": v for k, v in
                     direction_metrics(preds["y_up"], preds["p_up"], thr).items()})
+        if bench_p is not None:
+            y = preds["y_up"].to_numpy()
+            ll = dm_test(_logloss_each(y, preds["p_up"]), _logloss_each(y, bench_p))
+            miss_m = ((preds["p_up"] > thr).astype(int) != y).astype(float)
+            miss_b = ((bench_p > 0.5).astype(int) != y).astype(float)
+            hit = dm_test(miss_m.to_numpy(), miss_b.to_numpy())
+            row["dir_dm_p_logloss_vs_majority"] = ll[1]
+            row["dir_dm_p_hits_vs_majority"] = hit[1]
     if preds["ret_hat"].notna().all():
         row.update({f"ret_{k}": v for k, v in
                     return_metrics(preds["y_ret"], preds["ret_hat"], bench_mean).items()})
@@ -195,7 +223,8 @@ def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
                         final_test=st["final_test"], gap=st["gap"])
     if not splits:
         raise ValueError("Not enough labelled rows for any development forecast")
-    bench = run_walk_forward(HistoricalMean, labelled, splits)["ret_hat"]
+    bench_preds = run_walk_forward(HistoricalMean, labelled, splits)
+    bench, bench_p = bench_preds["ret_hat"], bench_preds["p_up"]
 
     specs = specs if specs is not None else model_specs(freq)
     all_preds = Parallel(n_jobs=n_jobs)(
@@ -209,7 +238,7 @@ def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
     rows, log = [], []
     for (label, target, fset, _), preds in zip(specs, all_preds):
         preds.to_csv(pred_dir / f"{prefix}_{label}_{fset}.csv", index_label="date")
-        row = {"model": label, "target": target, "features": fset, **score(preds, bench)}
+        row = {"model": label, "target": target, "features": fset, **score(preds, bench, bench_p)}
         rows.append(row)
         log.append({
             "timestamp": stamp,
@@ -256,6 +285,8 @@ SUMMARY_COLUMNS = {
     "dir_accuracy": "Accuracy", "dir_acc_ci_low": "Acc 95% low",
     "dir_acc_ci_high": "Acc 95% high", "dir_balanced_accuracy": "Bal. acc",
     "dir_roc_auc": "ROC-AUC", "dir_log_loss": "Log-loss", "dir_brier": "Brier",
+    "dir_dm_p_logloss_vs_majority": "DM p log-loss vs maj.",
+    "dir_dm_p_hits_vs_majority": "DM p hits vs maj.",
     "ret_rmse": "RMSE", "ret_mae": "MAE", "ret_oos_r2_vs_zero": "OOS R2 vs zero",
     "ret_oos_r2_vs_mean": "OOS R2 vs mean", "ret_dm_p_vs_mean": "DM p vs mean",
 }

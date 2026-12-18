@@ -35,3 +35,15 @@ def test_oos_r2_is_zero_for_the_benchmark_itself():
     m = pd.Series(np.full(50, 0.1))
     r = return_metrics(y, m, m)
     assert np.isclose(r["oos_r2_vs_mean"], 0.0)
+
+
+def test_score_adds_dm_tests_against_majority():
+    from src.evaluate import score
+
+    rng = np.random.default_rng(2)
+    y = (rng.uniform(size=300) < 0.55).astype(float)
+    good = np.where(y == 1, 0.7, 0.3)  # informative forecast
+    preds = pd.DataFrame({"y_up": y, "p_up": good, "ret_hat": np.nan, "y_ret": 0.0})
+    row = score(preds, pd.Series(np.zeros(300)), pd.Series(np.full(300, 0.55)))
+    assert row["dir_dm_p_logloss_vs_majority"] < 0.01
+    assert row["dir_dm_p_hits_vs_majority"] < 0.01
