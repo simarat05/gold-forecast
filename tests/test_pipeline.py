@@ -1,5 +1,6 @@
 """End-to-end smoke test on synthetic raw data (no downloads)."""
 
+import numpy as np
 import pandas as pd
 
 from src import config
@@ -27,3 +28,22 @@ def test_development_run_writes_table_and_log(tmp_path, monkeypatch):
     labelled = dataset[dataset["y_ret"].notna()]
     last_dev = pd.Timestamp(log["last_forecast"].iloc[0])
     assert last_dev == labelled.index[-config.FINAL_TEST_MONTHS - 1]
+
+
+def test_weekly_development_run_and_ablation(tmp_path, monkeypatch):
+    from src.data import assemble_weekly_panel
+    from src.evaluate import ablation
+    from src.features import make_weekly_dataset
+
+    monkeypatch.setattr(config, "REPORTS", tmp_path)
+    monkeypatch.setattr(config, "WEEKLY", {"min_train": 100, "final_test": 20, "gap": 1,
+                                           "block": 20, "refit_every": 4})
+    raw = _raw()
+    weekly = make_weekly_dataset(assemble_weekly_panel(raw, as_of=pd.Timestamp("2005-06-15")))
+    table = run_development(weekly, data_version="test", freq="weekly")
+    assert len(table) == len(model_specs("weekly"))
+    log = pd.read_csv(tmp_path / "experiments.csv")
+    assert set(log["stage"]) == {"development_weekly"}
+    ab = ablation(table)
+    assert set(ab["model"]) >= {"ols", "logit", "ridge"}
+    assert np.allclose(ab["change"], ab["macro_mom"] - ab["macro"])

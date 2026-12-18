@@ -108,35 +108,48 @@ def score(preds: pd.DataFrame, bench_mean: pd.Series) -> dict:
     return row
 
 
-def model_specs():
+def model_specs(freq: str = "monthly"):
     """(label, target, feature set, factory). Baselines first.
 
-    target: "both", "direction" or "return".
+    target: "both", "direction" or "return". The weekly check uses the
+    same models with 52-week tuning blocks, minus the uncalibrated
+    boosting classifiers (to keep run time down).
     """
+    from src import config
     from src import models as m
-    from src.features import FEATURE_SETS
+    from src.features import FEATURE_SETS, WEEKLY_FEATURE_SETS
 
+    weekly = freq == "weekly"
+    sets = WEEKLY_FEATURE_SETS if weekly else FEATURE_SETS
+    b = config.WEEKLY["block"] if weekly else 12
     specs = [
         ("majority", "direction", "none", m.MajorityDirection),
         ("zero", "return", "none", m.ZeroReturn),
         ("hist_mean", "both", "none", m.HistoricalMean),
     ]
     for fs in ("macro", "macro_mom"):
-        f = FEATURE_SETS[fs]
+        f = sets[fs]
         specs.append(("ols", "both", fs, lambda f=f: m.LaggedOLS(f)))
     for fs in ("macro", "macro_mom"):
-        f = FEATURE_SETS[fs]
+        f = sets[fs]
         specs += [
-            ("logit", "direction", fs, lambda f=f: m.logit(f)),
-            ("ridge", "return", fs, lambda f=f: m.ridge(f)),
-            ("lasso", "return", fs, lambda f=f: m.lasso(f)),
-            ("enet", "return", fs, lambda f=f: m.elastic_net(f)),
-            ("lgbm_clf", "direction", fs, lambda f=f: m.lgbm("direction", f)),
-            ("lgbm_clf_cal", "direction", fs, lambda f=f: m.lgbm("direction", f, True)),
-            ("xgb_clf", "direction", fs, lambda f=f: m.xgboost("direction", f)),
-            ("xgb_clf_cal", "direction", fs, lambda f=f: m.xgboost("direction", f, True)),
-            ("lgbm_reg", "return", fs, lambda f=f: m.lgbm("return", f)),
-            ("xgb_reg", "return", fs, lambda f=f: m.xgboost("return", f)),
+            ("logit", "direction", fs, lambda f=f: m.logit(f, block=b)),
+            ("ridge", "return", fs, lambda f=f: m.ridge(f, block=b)),
+            ("lasso", "return", fs, lambda f=f: m.lasso(f, block=b)),
+            ("enet", "return", fs, lambda f=f: m.elastic_net(f, block=b)),
+        ]
+        if not weekly:
+            specs += [
+                ("lgbm_clf", "direction", fs, lambda f=f: m.lgbm("direction", f)),
+                ("xgb_clf", "direction", fs, lambda f=f: m.xgboost("direction", f)),
+            ]
+        specs += [
+            ("lgbm_clf_cal", "direction", fs,
+             lambda f=f: m.lgbm("direction", f, True, block=b)),
+            ("xgb_clf_cal", "direction", fs,
+             lambda f=f: m.xgboost("direction", f, True, block=b)),
+            ("lgbm_reg", "return", fs, lambda f=f: m.lgbm("return", f, block=b)),
+            ("xgb_reg", "return", fs, lambda f=f: m.xgboost("return", f, block=b)),
         ]
     return specs
 
@@ -153,8 +166,17 @@ def _git_commit() -> str:
         return ""
 
 
-def run_development(dataset: pd.DataFrame, data_version: str,
-                    specs=None, n_jobs: int = 1) -> pd.DataFrame:
+def _settings(freq: str) -> dict:
+    from src import config
+
+    if freq == "weekly":
+        return dict(config.WEEKLY)
+    return {"min_train": config.MIN_TRAIN_MONTHS, "final_test": config.FINAL_TEST_MONTHS,
+            "gap": config.GAP_MONTHS, "block": 12, "refit_every": 1}
+
+
+def run_development(dataset: pd.DataFrame, data_version: str, specs=None,
+                    n_jobs: int = 1, freq: str = "monthly") -> pd.DataFrame:
     """Score every model on the development walk-forward and log the run."""
     import json
     from datetime import datetime, timezone
@@ -167,43 +189,65 @@ def run_development(dataset: pd.DataFrame, data_version: str,
 
     np.random.seed(config.SEED)
     commit = _git_commit()  # recorded at the start, before any later commit
+    st = _settings(freq)
     labelled = dataset[dataset["y_ret"].notna()]
-    splits = dev_splits(len(labelled), min_train=config.MIN_TRAIN_MONTHS,
-                        final_test=config.FINAL_TEST_MONTHS, gap=config.GAP_MONTHS)
+    splits = dev_splits(len(labelled), min_train=st["min_train"],
+                        final_test=st["final_test"], gap=st["gap"])
     if not splits:
-        raise ValueError("Not enough labelled months for any development forecast")
+        raise ValueError("Not enough labelled rows for any development forecast")
     bench = run_walk_forward(HistoricalMean, labelled, splits)["ret_hat"]
 
-    specs = specs if specs is not None else model_specs()
+    specs = specs if specs is not None else model_specs(freq)
     all_preds = Parallel(n_jobs=n_jobs)(
-        delayed(run_walk_forward)(factory, labelled, splits) for *_, factory in specs)
+        delayed(run_walk_forward)(factory, labelled, splits, refit_every=st["refit_every"])
+        for *_, factory in specs)
 
+    prefix = "dev" if freq == "monthly" else "weekly_dev"
     pred_dir = config.REPORTS / "predictions"
     pred_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows, log = [], []
     for (label, target, fset, _), preds in zip(specs, all_preds):
-        preds.to_csv(pred_dir / f"dev_{label}_{fset}.csv", index_label="month_end")
+        preds.to_csv(pred_dir / f"{prefix}_{label}_{fset}.csv", index_label="date")
         row = {"model": label, "target": target, "features": fset, **score(preds, bench)}
         rows.append(row)
         log.append({
-            "timestamp": stamp, "stage": "development", "model": label,
-            "target": target, "features": fset, "seed": config.SEED,
+            "timestamp": stamp,
+            "stage": "development" if freq == "monthly" else "development_weekly",
+            "model": label, "target": target, "features": fset, "seed": config.SEED,
             "data_version": data_version, "git_commit": commit,
             "first_forecast": preds.index[0].date().isoformat(),
             "last_forecast": preds.index[-1].date().isoformat(),
-            "min_train": config.MIN_TRAIN_MONTHS, "gap": config.GAP_MONTHS,
+            "min_train": st["min_train"], "gap": st["gap"],
+            "refit_every": st["refit_every"],
             "metrics": json.dumps({k: v for k, v in row.items()
                                    if k not in ("model", "target", "features")},
                                   default=float),
         })
 
     log_path = config.REPORTS / "experiments.csv"
+    new = pd.DataFrame(log)
     if log_path.exists():
-        old = pd.read_csv(log_path)
-        pd.concat([old, pd.DataFrame(log)]).to_csv(log_path, index=False)
-    else:
-        pd.DataFrame(log).to_csv(log_path, index=False)
+        new = pd.concat([pd.read_csv(log_path), new])
+    new.to_csv(log_path, index=False)
+    return pd.DataFrame(rows)
+
+
+def ablation(table: pd.DataFrame) -> pd.DataFrame:
+    """Macro only against macro plus momentum, for every model with both."""
+    keep = ["dir_accuracy", "dir_balanced_accuracy", "dir_log_loss", "dir_brier",
+            "ret_rmse", "ret_oos_r2_vs_mean"]
+    t = table[table["features"].isin(["macro", "macro_mom"])]
+    rows = []
+    for model, g in t.groupby("model", sort=False):
+        if set(g["features"]) != {"macro", "macro_mom"}:
+            continue
+        a = g.set_index("features").loc["macro"]
+        b = g.set_index("features").loc["macro_mom"]
+        for k in keep:
+            if pd.notna(a.get(k)) and pd.notna(b.get(k)):
+                rows.append({"model": model, "metric": k, "macro": a[k],
+                             "macro_mom": b[k], "change": b[k] - a[k]})
     return pd.DataFrame(rows)
 
 
@@ -238,29 +282,57 @@ def to_markdown(table: pd.DataFrame) -> str:
     return "\n".join(lines) + "\n"
 
 
+def ablation_markdown(ab: pd.DataFrame) -> str:
+    lines = ["| Model | Metric | Macro | Macro + momentum | Change |", "|---|---|---|---|---|"]
+    for _, r in ab.iterrows():
+        lines.append(f"| {r['model']} | {r['metric']} | {r['macro']:.4f} | "
+                     f"{r['macro_mom']:.4f} | {r['change']:+.4f} |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     import argparse
 
     from src import config, data
-    from src.features import make_dataset
+    from src.features import make_dataset, make_weekly_dataset
 
-    ap = argparse.ArgumentParser(description="Rebuild the results table.")
+    ap = argparse.ArgumentParser(description="Rebuild the development results tables.")
     ap.add_argument("--fetch", action="store_true", help="download all raw data first")
     ap.add_argument("--jobs", type=int, default=4, help="parallel workers")
+    ap.add_argument("--weekly", action="store_true", help="also run the weekly check")
+    ap.add_argument("--analysis", action="store_true",
+                    help="also write calibration, SHAP and regime outputs")
     args = ap.parse_args(argv)
 
     if args.fetch:
         data.fetch_all()
-    panel = data.build_panel()
-    dataset = make_dataset(panel)
+    version = data.data_version()
     config.DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
-    dataset.to_csv(config.DATA_PROCESSED / "dataset.csv", index_label="month_end")
 
-    table = run_development(dataset, data.data_version(), n_jobs=args.jobs)
+    dataset = make_dataset(data.build_panel())
+    dataset.to_csv(config.DATA_PROCESSED / "dataset.csv", index_label="month_end")
+    table = run_development(dataset, version, n_jobs=args.jobs)
     table.to_csv(config.REPORTS / "results_dev.csv", index=False)
     (config.REPORTS / "results_dev.md").write_text(to_markdown(table))
+    ab = ablation(table)
+    ab.to_csv(config.REPORTS / "ablation_dev.csv", index=False)
+    (config.REPORTS / "ablation_dev.md").write_text(ablation_markdown(ab))
     with pd.option_context("display.float_format", "{:.4f}".format):
         print(table.to_string(index=False))
+
+    if args.weekly:
+        weekly = make_weekly_dataset(data.build_weekly_panel())
+        weekly.to_csv(config.DATA_PROCESSED / "dataset_weekly.csv", index_label="week_end")
+        wt = run_development(weekly, version, n_jobs=args.jobs, freq="weekly")
+        wt.to_csv(config.REPORTS / "results_weekly_dev.csv", index=False)
+        (config.REPORTS / "results_weekly_dev.md").write_text(to_markdown(wt))
+        wab = ablation(wt)
+        wab.to_csv(config.REPORTS / "ablation_weekly_dev.csv", index=False)
+        (config.REPORTS / "ablation_weekly_dev.md").write_text(ablation_markdown(wab))
+
+    if args.analysis:
+        from src.analysis import run_analysis
+        run_analysis(dataset, n_jobs=args.jobs)
 
 
 if __name__ == "__main__":

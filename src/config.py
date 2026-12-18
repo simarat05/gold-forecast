@@ -29,3 +29,12 @@ RELEASE_LAG_MONTHS = {
     "cpi": 1,
     "gpr": 1,
 }
+
+# Weekly robustness check (Friday closes, next-week return).
+WEEKLY = {
+    "min_train": 260,     # five years of weeks
+    "final_test": 52,     # newest 52 weeks held out, like the monthly 12
+    "gap": 1,             # one-week embargo
+    "block": 52,          # inner tuning blocks of 52 weeks
+    "refit_every": 4,     # refit roughly monthly to keep run time sane
+}
