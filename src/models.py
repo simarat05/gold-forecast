@@ -142,7 +142,7 @@ class PlattCalibrator:
     def fit(self, p, y):
         from sklearn.linear_model import LogisticRegression
 
-        self.lr_ = LogisticRegression(C=1.0).fit(self._logit(p), y)
+        self.lr_ = LogisticRegression(alpha=1.0).fit(self._logit(p), y)
         return self
 
     def transform(self, p):
@@ -225,3 +225,83 @@ class Tuned:
             out["p_up"] = np.nan
         out["params"] = str(self.params_)
         return out
+
+
+# ---------------------------------------------------- model builders
+
+def _linear(est):
+    from sklearn.preprocessing import StandardScaler
+
+    return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), est)
+
+
+def logit(features):
+    from sklearn.linear_model import LogisticRegression
+
+    # alpha = 1 / C (inverse of the old C). Larger alpha = stronger penalty.
+    return Tuned("logit", "direction",
+                 lambda alpha: _linear(LogisticRegression(alpha=alpha, max_iter=2000)),
+                 [{"alpha": a} for a in (1000, 100, 10, 1)], features)
+
+
+def ridge(features):
+    from sklearn.linear_model import Ridge
+
+    return Tuned("ridge", "return", lambda alpha: _linear(Ridge(alpha=alpha)),
+                 [{"alpha": a} for a in (1, 10, 100, 1000, 10000)], features)
+
+
+def lasso(features):
+    from sklearn.linear_model import Lasso
+
+    return Tuned("lasso", "return",
+                 lambda alpha: _linear(Lasso(alpha=alpha, max_iter=10000)),
+                 [{"alpha": a} for a in (1e-4, 3e-4, 1e-3, 3e-3, 1e-2)], features)
+
+
+def elastic_net(features):
+    from sklearn.linear_model import ElasticNet
+
+    return Tuned("enet", "return",
+                 lambda alpha, l1_ratio: _linear(
+                     ElasticNet(alpha=alpha, l1_ratio=l1_ratio, max_iter=10000)),
+                 [{"alpha": a, "l1_ratio": r}
+                  for a in (1e-4, 1e-3, 1e-2) for r in (0.2, 0.5, 0.8)], features)
+
+
+BOOST_GRID = [{"max_depth": d, "n_estimators": n} for d in (1, 2) for n in (50, 200)]
+
+
+def _lgbm(kind, max_depth, n_estimators):
+    import lightgbm as lgb
+
+    from src.config import SEED
+
+    cls = lgb.LGBMClassifier if kind == "direction" else lgb.LGBMRegressor
+    return cls(n_estimators=n_estimators, learning_rate=0.05, max_depth=max_depth,
+               num_leaves=2 ** max_depth, min_child_samples=20, subsample=0.8,
+               subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0,
+               random_state=SEED, n_jobs=1, deterministic=True, verbose=-1)
+
+
+def _xgb(kind, max_depth, n_estimators):
+    import xgboost as xgb
+
+    from src.config import SEED
+
+    cls = xgb.XGBClassifier if kind == "direction" else xgb.XGBRegressor
+    return cls(n_estimators=n_estimators, learning_rate=0.05, max_depth=max_depth,
+               min_child_weight=5, subsample=0.8, colsample_bytree=0.8,
+               reg_lambda=1.0, random_state=SEED, n_jobs=1, tree_method="hist")
+
+
+def lgbm(kind, features, calibrate=False):
+    name = "lgbm" + ("_cal" if calibrate else "")
+    return Tuned(name, kind, lambda **p: _lgbm(kind, **p), BOOST_GRID, features,
+                 calibrate=calibrate)
+
+
+def xgboost(kind, features, calibrate=False):
+    name = "xgb" + ("_cal" if calibrate else "")
+    return Tuned(name, kind, lambda **p: _xgb(kind, **p), BOOST_GRID, features,
+                 calibrate=calibrate)

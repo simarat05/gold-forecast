@@ -87,8 +87,8 @@ def test_tuned_direction_outputs_probability_and_threshold():
     from src.models import Tuned
 
     df = _data(n=150)
-    m = Tuned("logit", "direction", lambda C: LogisticRegression(C=C),
-              [{"C": 1.0}], ["x"], calibrate=True).fit(df.iloc[:100], df["y_ret"].iloc[:100])
+    m = Tuned("logit", "direction", lambda alpha: LogisticRegression(alpha=alpha),
+              [{"alpha": 1.0}], ["x"], calibrate=True).fit(df.iloc[:100], df["y_ret"].iloc[:100])
     out = m.predict(df.iloc[100:])
     assert out["p_up"].between(0, 1).all()
     assert out["threshold"].between(0.3, 0.7).all()
