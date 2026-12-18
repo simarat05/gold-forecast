@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+backgroundColor = "#ffffff"
+textColor = "#191919"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
