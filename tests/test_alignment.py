@@ -45,3 +45,14 @@ def test_release_lag_moves_value_to_later_month_end():
     assert avail.loc["2020-02-29"] == 1.0
     assert avail.loc["2020-04-30"] == 3.0
     assert pd.Timestamp("2020-01-31") not in avail.index
+
+
+def test_week_end_drops_current_week_and_uses_friday():
+    from src.data import to_week_end
+
+    s = _daily("2026-11-30", "2026-12-18")
+    w = to_week_end(s, as_of="2026-12-18")          # a Friday: week not closed
+    assert w.index[-1] == pd.Timestamp("2026-12-11")
+    assert (w.index.weekday == 4).all()
+    w2 = to_week_end(s, as_of="2026-12-19")         # Saturday: week closed
+    assert w2.index[-1] == pd.Timestamp("2026-12-18")

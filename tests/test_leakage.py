@@ -102,3 +102,36 @@ def test_missing_release_lag_would_be_caught(name, monkeypatch):
     with pytest.raises(AssertionError):
         pd.testing.assert_frame_equal(_features(raw).loc[:t],
                                       _features(_scramble_after(raw, t)).loc[:t])
+
+
+# ---------------------------------------------------------------- weekly
+
+WEEKLY_DATES = pd.to_datetime(["2001-03-02", "2002-11-29", "2004-06-04", "2005-05-27"])
+
+
+def _weekly_features(raw):
+    from src.data import assemble_weekly_panel
+    from src.features import make_weekly_features
+
+    return make_weekly_features(assemble_weekly_panel(raw, as_of=AS_OF))
+
+
+@pytest.mark.parametrize("t", WEEKLY_DATES)
+def test_weekly_features_do_not_use_future_information(t):
+    raw = _raw()
+    base = _weekly_features(raw)
+    scrambled = _weekly_features(_scramble_after(raw, t))
+    pd.testing.assert_frame_equal(base.loc[:t], scrambled.loc[:t])
+    assert not base.loc[t:].iloc[1:].equals(scrambled.loc[t:].iloc[1:])
+
+
+@pytest.mark.parametrize("name", MONTHLY)
+def test_weekly_missing_release_lag_would_be_caught(name, monkeypatch):
+    from src import config
+
+    monkeypatch.setitem(config.RELEASE_LAG_MONTHS, name, 0)
+    raw = _raw()
+    t = WEEKLY_DATES[2]
+    with pytest.raises(AssertionError):
+        pd.testing.assert_frame_equal(_weekly_features(raw).loc[:t],
+                                      _weekly_features(_scramble_after(raw, t)).loc[:t])
